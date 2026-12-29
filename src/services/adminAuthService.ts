@@ -337,7 +337,7 @@ export async function addSubAdminRecord(
     id: `sub-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
     label: input.label.trim(),
     handle: input.handle.trim(),
-    roleTitle: input.roleTitle.trim() || 'School Coordinator',
+    roleTitle: input.roleTitle.trim() || 'Operations Lead',
     status: 'pending',
     passSalt,
     passHash,

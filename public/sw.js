@@ -1,4 +1,4 @@
-const CACHE_NAME = 'orate-coach-v4';
+const CACHE_NAME = 'orate-v2-clean';
 const CORE_ASSETS = [
   '/',
   '/index.html',
@@ -37,7 +37,7 @@ self.addEventListener('fetch', (event) => {
   if (request.method !== 'GET') return;
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
-  // Never cache server API status/endpoints
+  // Bypass /api/* completely — never intercept or cache serverless calls
   if (url.pathname.startsWith('/api/')) return;
 
   if (request.mode === 'navigate') {

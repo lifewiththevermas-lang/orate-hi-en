@@ -15,7 +15,7 @@ import {
   UserPlus,
   UserX,
 } from 'lucide-react';
-import type { OrateState } from '../types';
+import type { OrateAppState } from '../types';
 import {
   addSubAdminRecord,
   changeMasterPassword,
@@ -29,26 +29,26 @@ import {
   verifyMasterAdminLogin,
   type AdminStore,
 } from '../services/adminAuthService';
-import { testGeminiConnection } from '../services/coachService';
+import { testCoachConnection } from '../services/coachService';
 import { CustomDropdown } from './CustomDropdown';
 
 interface AdminPortalViewProps {
-  state: OrateState;
+  state: OrateAppState;
   serverAiConfigured: boolean;
-  onUpdateState: (updater: (prev: OrateState) => OrateState) => void;
+  onUpdateState: (updater: (prev: OrateAppState) => OrateAppState) => void;
   onExitAdmin: () => void;
 }
 
 const ADMIN_AI_MODELS = [
   {
-    value: 'gemini-2.5-flash',
-    label: 'Gemini 2.5 Flash (Recommended)',
-    description: 'Fastest for live roleplay & rewrites',
+    value: 'gemini-helium',
+    label: 'Gemini Helium (Recommended)',
+    description: 'Fast, sharp structured executive coaching',
   },
   {
-    value: 'gemini-2.5-pro',
-    label: 'Gemini 2.5 Pro',
-    description: 'Deepest nuance for Mastery & Strategy',
+    value: 'gemini-4-neon',
+    label: 'Gemini 4 Neon',
+    description: 'Frontier strategic nuance',
   },
 ];
 
@@ -71,27 +71,26 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
     getRemainingLockoutSeconds(loadAdminStore())
   );
 
-  // Change password state (inside unlocked view)
+  // Change password state
   const [curPw, setCurPw] = useState('');
   const [newPw, setNewPw] = useState('');
   const [confirmNewPw, setConfirmNewPw] = useState('');
   const [pwMsg, setPwMsg] = useState<{ ok: boolean; text: string } | null>(null);
 
-  // Admin-only AI override & test state
+  // Admin-only AI override state
   const [testingAi, setTestingAi] = useState(false);
   const [aiTestResult, setAiTestResult] = useState<{
     ok: boolean;
     message: string;
   } | null>(null);
 
-  // Sub-admin form state
+  // Sub-admin state
   const [subLabel, setSubLabel] = useState('');
   const [subHandle, setSubHandle] = useState('');
-  const [subRole, setSubRole] = useState('School Coordinator');
+  const [subRole, setSubRole] = useState('Operations Lead');
   const [subPass, setSubPass] = useState('');
   const [subMsg, setSubMsg] = useState<string | null>(null);
 
-  // Ensure salted SHA-256 Master Admin seed exists on mount (never stores plaintext)
   useEffect(() => {
     let active = true;
     void ensureMasterAdminSeeded().then(({ store: seeded }) => {
@@ -102,7 +101,6 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
     };
   }, []);
 
-  // Lockout countdown ticker
   useEffect(() => {
     const rem = getRemainingLockoutSeconds(store);
     setLockoutSec(rem);
@@ -115,7 +113,6 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
     return () => window.clearInterval(id);
   }, [store]);
 
-  // Clear in-memory auth on unmount (Browser Back / route leave)
   useEffect(() => {
     return () => {
       setAuthenticated(false);
@@ -160,9 +157,7 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
       setError(res.error);
       return;
     }
-    if (res.initialRecoveryKey) {
-      setFreshRecoveryKey(res.initialRecoveryKey);
-    }
+    if (res.initialRecoveryKey) setFreshRecoveryKey(res.initialRecoveryKey);
     setPassphrase('');
     setAuthenticated(true);
   };
@@ -240,16 +235,10 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
     onExitAdmin();
   };
 
-  // Non-PII Local Device Preview metrics (strictly counts, zero student names/emails)
-  const totalStudents = state.teacher.classes.reduce(
-    (acc, c) => acc + c.students.length,
-    0
-  );
   const vaultCount = Object.keys(state.vault).length;
 
   return (
     <div className="space-y-3">
-      {/* Header Bar */}
       <div className="flex items-center justify-between gap-2">
         <div className="inline-flex items-center gap-1.5 rounded-full border border-indigo-400/40 bg-indigo-500/15 px-3 py-1 text-xs font-bold text-indigo-200">
           <ShieldCheck className="h-3.5 w-3.5 text-indigo-300" />
@@ -265,7 +254,6 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
         </button>
       </div>
 
-      {/* UNAUTHENTICATED: SIGN IN OR RECOVERY KEY RESET */}
       {!authenticated && (
         <form
           onSubmit={recoveryMode ? handleRecover : handleLogin}
@@ -281,7 +269,7 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
           </div>
 
           <p className="text-xs leading-relaxed text-slate-400">
-            Restricted console. Credentials are verified locally with Web Crypto
+            Restricted console. Credentials are verified locally via Web Crypto
             SHA-256 + per-user random salt and lockout cooldown.
           </p>
 
@@ -382,10 +370,9 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
         </form>
       )}
 
-      {/* AUTHENTICATED ADMIN DASHBOARD */}
       {authenticated && (
         <div className="space-y-3">
-          {/* Recovery Key Control */}
+          {/* Recovery Key */}
           <section className="space-y-2.5 rounded-2xl border border-amber-500/35 bg-amber-500/10 p-3.5">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-1.5 text-xs font-bold text-amber-200">
@@ -427,8 +414,8 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
               </>
             ) : (
               <p className="text-[11px] leading-relaxed text-amber-100/80">
-                Recovery key hash is stored locally. Click &ldquo;Generate New
-                Key&rdquo; anytime to rotate and download a fresh `.txt` backup.
+                Recovery key hash is stored locally. Generate a fresh `.txt` key
+                anytime to rotate offline recovery credentials.
               </p>
             )}
           </section>
@@ -440,26 +427,26 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
                 Local Device Preview (Non-PII)
               </h2>
               <span className="rounded-full bg-teal-500/15 px-2 py-0.5 text-[10px] font-bold text-teal-200">
-                Zero Student PII
+                Zero User PII
               </span>
             </div>
             <div className="grid grid-cols-3 gap-2">
               <div className="rounded-xl border border-white/10 bg-slate-950/60 p-2.5">
-                <div className="text-[10px] text-slate-400">Classes / Roster</div>
+                <div className="text-[10px] text-slate-400">Vault Lines</div>
                 <div className="tabular-nums mt-0.5 text-sm font-bold text-white">
-                  {state.teacher.classes.length} / {totalStudents}
+                  {vaultCount}
                 </div>
               </div>
               <div className="rounded-xl border border-white/10 bg-slate-950/60 p-2.5">
-                <div className="text-[10px] text-slate-400">Vault / CCC</div>
-                <div className="tabular-nums mt-0.5 text-sm font-bold text-teal-300">
-                  {vaultCount} / {state.metrics.cccAccuracy}%
+                <div className="text-[10px] text-slate-400">Hindi Bridge</div>
+                <div className="mt-0.5 text-sm font-bold text-teal-300">
+                  {state.hindiBridge ? 'ON' : 'OFF'}
                 </div>
               </div>
               <div className="rounded-xl border border-white/10 bg-slate-950/60 p-2.5">
-                <div className="text-[10px] text-slate-400">Habit / Issues</div>
-                <div className="tabular-nums mt-0.5 text-sm font-bold text-amber-300">
-                  D{state.metrics.daysCompleted} / {store.localIssues.length}
+                <div className="text-[10px] text-slate-400">2s Pause</div>
+                <div className="mt-0.5 text-sm font-bold text-amber-300">
+                  {state.composurePauseEnabled ? 'ON' : 'OFF'}
                 </div>
               </div>
             </div>
@@ -469,26 +456,21 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
                 {state.ai.apiKey.trim()
                   ? 'Admin Local Override'
                   : serverAiConfigured
-                    ? 'Server AI Active'
-                    : 'Local Coach Active'}
+                    ? 'Server /api/coach Live'
+                    : 'Offline'}
               </span>
               <span className="tabular-nums">Schema v{state.schemaVersion}</span>
             </div>
           </section>
 
-          {/* Admin-Only Optional Local AI Override & Test Controls */}
+          {/* Admin-Only Local AI Override */}
           <section className="space-y-2.5 rounded-2xl border border-white/10 bg-[#111827] p-3.5">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <h2 className="text-xs font-bold uppercase tracking-wider text-slate-200">
-                AI Override &amp; Connection Test (Admin Only)
-              </h2>
-              <span className="rounded-full bg-indigo-500/15 px-2 py-0.5 text-[10px] font-bold text-indigo-200">
-                {serverAiConfigured ? 'Server AI Ready' : 'Local Fallback'}
-              </span>
-            </div>
+            <h2 className="text-xs font-bold uppercase tracking-wider text-slate-200">
+              AI Override &amp; Connection Test (Admin Only)
+            </h2>
             <p className="text-[11px] leading-relaxed text-slate-400">
-              Production uses Vercel <code className="text-slate-300">GEMINI_API_KEY</code> on{' '}
-              <code className="text-slate-300">/api/coach</code>. Optional local override stays strictly on this admin device.
+              Production reads Vercel <code className="text-slate-300">GEMINI_API_KEY</code> on{' '}
+              <code className="text-slate-300">/api/coach</code>. Optional local override applies strictly on this device.
             </p>
             <input
               type="password"
@@ -500,13 +482,13 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
                   ai: { ...prev.ai, apiKey: e.target.value, lastVerifiedAt: null },
                 }));
               }}
-              placeholder="Optional local Gemini override key (AIza...)"
+              placeholder="Optional local Gemini override key"
               autoComplete="off"
               className="min-h-[46px] w-full rounded-xl border border-white/10 bg-slate-950/70 px-3 text-base text-slate-100 focus:border-teal-400 focus:outline-none"
             />
             <CustomDropdown
-              label="Gemini Model (Local Override)"
-              value={state.ai.model}
+              label="Model (Local Override)"
+              value={state.ai.model || 'gemini-helium'}
               options={ADMIN_AI_MODELS}
               onChange={(model) =>
                 onUpdateState((prev) => ({ ...prev, ai: { ...prev.ai, model } }))
@@ -519,19 +501,15 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
                 onClick={async () => {
                   setTestingAi(true);
                   setAiTestResult(null);
-                  const res = await testGeminiConnection(state.ai);
+                  const res = await testCoachConnection(state.ai);
                   setAiTestResult(res);
                   setTestingAi(false);
-                  if (res.ok) {
-                    onUpdateState((prev) => ({
-                      ...prev,
-                      ai: { ...prev.ai, lastVerifiedAt: new Date().toISOString() },
-                    }));
-                  }
                 }}
                 className="inline-flex min-h-[46px] items-center justify-center gap-1.5 rounded-xl bg-teal-500 px-3 text-xs font-bold text-slate-950 active:scale-[0.98] disabled:opacity-60"
               >
-                <RefreshCw className={`h-3.5 w-3.5 ${testingAi ? 'animate-spin' : ''}`} />
+                <RefreshCw
+                  className={`h-3.5 w-3.5 ${testingAi ? 'animate-spin' : ''}`}
+                />
                 {testingAi ? 'Testing…' : 'Test Connection'}
               </button>
               <button
@@ -539,7 +517,7 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
                 onClick={() => {
                   setAiTestResult({
                     ok: true,
-                    message: 'Local override cleared. Using server/local default.',
+                    message: 'Local override cleared.',
                   });
                   onUpdateState((prev) => ({
                     ...prev,
@@ -619,7 +597,7 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
             )}
           </section>
 
-          {/* Sub-Admin Approval / Suspension */}
+          {/* Sub-Admins */}
           <section className="space-y-3 rounded-2xl border border-white/10 bg-[#111827] p-3.5">
             <div className="flex items-center justify-between">
               <h2 className="text-xs font-bold uppercase tracking-wider text-slate-200">

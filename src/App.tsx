@@ -1,40 +1,35 @@
-import React, { useEffect, useState } from 'react';
-import type { LearnerProfile, OrateState, SessionStudio } from './types';
+import React, { useEffect, useMemo, useState } from 'react';
+import type { MainTab, OrateAppState } from './types';
 import {
-  bumpStreak,
+  addEntryToVault,
   createDefaultState,
-  getCompactFitBadge,
+  getTodayIso,
+  gradeVaultRecall,
   loadState,
-  reviewVaultItem,
+  removeVaultEntry,
   saveState,
-  saveToVault,
 } from './services/storageService';
-import { AppShell } from './components/AppShell';
-import { CoachIntakeFlow } from './components/CoachIntakeFlow';
-import { HomeView } from './components/HomeView';
-import { CoachSessionView } from './components/CoachSessionView';
-import { QuickHelpModal } from './components/QuickHelpModal';
-import { SettingsModal } from './components/SettingsModal';
-import { TeacherConsoleView } from './components/TeacherConsoleView';
-import { AdminPortalView } from './components/AdminPortalView';
 import {
   clearAdminPortalUrl,
   isAdminPortalUrl,
 } from './services/adminAuthService';
-import { checkServerAiStatus } from './services/coachService';
+import { checkServerCoachStatus } from './services/coachService';
+import { AppShell } from './components/AppShell';
+import { DraftTab } from './components/DraftTab';
+import { SpeakTab } from './components/SpeakTab';
+import { PushbackTab } from './components/PushbackTab';
+import { VaultTab } from './components/VaultTab';
+import { SettingsModal } from './components/SettingsModal';
+import { AdminPortalView } from './components/AdminPortalView';
 
 export const App: React.FC = () => {
-  const [state, setState] = useState<OrateState>(() => loadState());
-  const [recheckingIntake, setRecheckingIntake] = useState(false);
-  const [activeSessionStudio, setActiveSessionStudio] =
-    useState<SessionStudio | null>(null);
-  const [teacherConsoleOpen, setTeacherConsoleOpen] = useState(false);
+  const [state, setState] = useState<OrateAppState>(() => loadState());
+  const [activeTab, setActiveTab] = useState<MainTab>('draft');
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [serverAiConfigured, setServerAiConfigured] = useState(false);
   const [adminPortalOpen, setAdminPortalOpen] = useState<boolean>(() =>
     isAdminPortalUrl()
   );
-  const [serverAiConfigured, setServerAiConfigured] = useState(false);
-  const [quickHelpOpen, setQuickHelpOpen] = useState(false);
-  const [settingsOpen, setSettingsOpen] = useState(false);
 
   useEffect(() => {
     saveState(state);
@@ -42,7 +37,7 @@ export const App: React.FC = () => {
 
   useEffect(() => {
     let active = true;
-    void checkServerAiStatus().then((res) => {
+    void checkServerCoachStatus().then((res) => {
       if (active) setServerAiConfigured(res.configured);
     });
     return () => {
@@ -60,53 +55,27 @@ export const App: React.FC = () => {
     };
   }, []);
 
-  const aiConnected = serverAiConfigured || Boolean(state.ai.apiKey.trim());
-  const needsIntake = !state.profile || recheckingIntake;
+  const coachLive = serverAiConfigured || Boolean(state.ai.apiKey.trim());
 
-  const handleCompleteIntake = (
-    profile: LearnerProfile,
-    openTeacherConsole = false
-  ) => {
-    setState((prev) => ({
-      ...prev,
-      profile,
-      metrics: bumpStreak(prev),
-    }));
-    setRecheckingIntake(false);
-    setActiveSessionStudio(null);
-    setTeacherConsoleOpen(openTeacherConsole);
-  };
-
-  const handleRecordCcc = (cleanPass: boolean, peeksUsed: number) => {
-    setState((prev) => {
-      const m = bumpStreak(prev);
-      const attempts = m.cccAttempts + 1;
-      const passes = m.cccCleanPasses + (cleanPass ? 1 : 0);
-      const totalPeeks = m.totalPeeks + peeksUsed;
-      return {
-        ...prev,
-        metrics: {
-          ...m,
-          cccAttempts: attempts,
-          cccCleanPasses: passes,
-          cccAccuracy: Math.round((passes / attempts) * 100),
-          totalPeeks,
-          avgPeeksPerWord: Number((totalPeeks / attempts).toFixed(1)),
-        },
-      };
-    });
-  };
+  const vaultDueCount = useMemo(() => {
+    const today = getTodayIso();
+    return Object.values(state.vault).filter((v) => v.nextReviewDate <= today)
+      .length;
+  }, [state.vault]);
 
   return (
     <>
       <AppShell
-        fitBadge={state.profile ? getCompactFitBadge(state.profile) : null}
-        aiConnected={aiConnected}
-        muted={state.muted}
-        onToggleMute={() =>
-          setState((prev) => ({ ...prev, muted: !prev.muted }))
+        activeTab={activeTab}
+        onTabChange={setActiveTab}
+        hindiBridge={state.hindiBridge}
+        onToggleHindiBridge={() =>
+          setState((prev) => ({ ...prev, hindiBridge: !prev.hindiBridge }))
         }
+        coachLive={coachLive}
+        vaultDueCount={vaultDueCount}
         onOpenSettings={() => setSettingsOpen(true)}
+        hideBottomNav={adminPortalOpen}
       >
         {adminPortalOpen ? (
           <AdminPortalView
@@ -116,85 +85,60 @@ export const App: React.FC = () => {
             onExitAdmin={() => {
               clearAdminPortalUrl();
               setAdminPortalOpen(false);
-              setTeacherConsoleOpen(false);
-              setActiveSessionStudio(null);
             }}
           />
-        ) : needsIntake ? (
-          <CoachIntakeFlow
-            initialProfile={state.profile}
-            onComplete={handleCompleteIntake}
-            onCancel={state.profile ? () => setRecheckingIntake(false) : undefined}
-          />
-        ) : teacherConsoleOpen ? (
-          <TeacherConsoleView
-            state={state}
-            onUpdateState={setState}
-            onBackToHome={() => setTeacherConsoleOpen(false)}
-          />
-        ) : activeSessionStudio ? (
-          <CoachSessionView
-            state={state}
-            profile={state.profile!}
-            activeStudio={activeSessionStudio}
-            onStudioChange={setActiveSessionStudio}
-            onExitSession={() => setActiveSessionStudio(null)}
-            onRecordCcc={handleRecordCcc}
-            onRecordWritingRate={(errPer100) =>
-              setState((prev) => ({
-                ...prev,
-                metrics: {
-                  ...bumpStreak(prev),
-                  errorsPer100Words: errPer100,
-                  writingChecks: prev.metrics.writingChecks + 1,
-                },
-              }))
+        ) : activeTab === 'draft' ? (
+          <DraftTab
+            hindiBridge={state.hindiBridge}
+            aiOverride={state.ai}
+            onSaveToVault={(entry) =>
+              setState((prev) => addEntryToVault(prev, entry))
             }
-            onSaveToVault={(item, outcome) =>
-              setState((prev) => saveToVault(prev, item, outcome))
+          />
+        ) : activeTab === 'speak' ? (
+          <SpeakTab
+            hindiBridge={state.hindiBridge}
+            aiOverride={state.ai}
+            onSaveToVault={(entry) =>
+              setState((prev) => addEntryToVault(prev, entry))
             }
-            onReviewVault={(id, out) =>
-              setState((prev) => reviewVaultItem(prev, id, out))
+          />
+        ) : activeTab === 'pushback' ? (
+          <PushbackTab
+            hindiBridge={state.hindiBridge}
+            composurePauseEnabled={state.composurePauseEnabled}
+            aiOverride={state.ai}
+            onSaveToVault={(entry) =>
+              setState((prev) => addEntryToVault(prev, entry))
             }
           />
         ) : (
-          <HomeView
-            state={state}
-            profile={state.profile!}
-            onStartCoachSession={(studio) => setActiveSessionStudio(studio)}
-            onOpenTeacherConsole={() => setTeacherConsoleOpen(true)}
-            onOpenQuickHelp={() => setQuickHelpOpen(true)}
-            onOpenSettings={() => setSettingsOpen(true)}
-            onRecheckWithCoach={() => setRecheckingIntake(true)}
-            onUpdateState={setState}
+          <VaultTab
+            vault={state.vault}
+            onGradeRecall={(id, outcome) =>
+              setState((prev) => gradeVaultRecall(prev, id, outcome))
+            }
+            onRemoveEntry={(id) =>
+              setState((prev) => removeVaultEntry(prev, id))
+            }
+            onAddManualEntry={(entry) =>
+              setState((prev) => addEntryToVault(prev, entry))
+            }
           />
         )}
       </AppShell>
 
-      <QuickHelpModal
-        open={quickHelpOpen}
-        state={state}
-        serverAiConfigured={serverAiConfigured}
-        onClose={() => setQuickHelpOpen(false)}
-      />
-
       <SettingsModal
         open={settingsOpen}
         state={state}
-        serverAiConfigured={serverAiConfigured}
+        coachLive={coachLive}
         onClose={() => setSettingsOpen(false)}
-        onOpenTeacherConsole={() => {
-          setActiveSessionStudio(null);
-          setTeacherConsoleOpen(true);
-        }}
         onUpdateState={setState}
-        onResetAll={() => {
+        onClearAll={() => {
           const fresh = createDefaultState();
           saveState(fresh);
           setState(fresh);
-          setActiveSessionStudio(null);
-          setTeacherConsoleOpen(false);
-          setRecheckingIntake(false);
+          setActiveTab('draft');
         }}
       />
     </>

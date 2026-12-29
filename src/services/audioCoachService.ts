@@ -1,18 +1,30 @@
-export const FILLER_REGEX = /\b(um+|uh+|like|you know|actually|basically|so yeah)\b/gi;
+export const FILLER_REGEX =
+  /\b(um+|uh+|like|actually|basically|you know|so)\b/gi;
 
 export interface LiveAudioSnapshot {
   isRecording: boolean;
+  sttSupported: boolean;
   transcript: string;
   interimTranscript: string;
   durationSec: number;
   wordCount: number;
   wpm: number;
   fillerCount: number;
-  fillerPerMin: number;
   rmsLevel: number;
   audioUrl: string | null;
-  audioBlob: Blob | null;
   error: string | null;
+}
+
+export function computeSpeechMetrics(
+  text: string,
+  durationSec: number
+): { wordCount: number; wpm: number; fillerCount: number } {
+  const clean = text.trim();
+  const wordCount = clean ? clean.split(/\s+/).filter(Boolean).length : 0;
+  const mins = Math.max(durationSec / 60, 1 / 60);
+  const wpm = durationSec >= 2 && wordCount > 0 ? Math.round(wordCount / mins) : 0;
+  const fillerCount = (clean.match(FILLER_REGEX) ?? []).length;
+  return { wordCount, wpm, fillerCount };
 }
 
 interface SpeechRecAlt {
@@ -41,7 +53,7 @@ interface SpeechRecLike {
 }
 type SpeechRecCtor = new () => SpeechRecLike;
 
-function getSpeechRecCtor(): SpeechRecCtor | null {
+export function getSpeechRecCtor(): SpeechRecCtor | null {
   if (typeof window === 'undefined') return null;
   const w = window as unknown as {
     SpeechRecognition?: SpeechRecCtor;
@@ -50,6 +62,93 @@ function getSpeechRecCtor(): SpeechRecCtor | null {
   return w.SpeechRecognition || w.webkitSpeechRecognition || null;
 }
 
+export function isSpeechRecognitionSupported(): boolean {
+  return Boolean(getSpeechRecCtor());
+}
+
+/**
+ * Lightweight voice dictation helper for Draft & Pushback textareas.
+ */
+export class VoiceDictationController {
+  private rec: SpeechRecLike | null = null;
+  private active = false;
+
+  public start(
+    onText: (appendedFinal: string, interim: string) => void,
+    onStateChange: (listening: boolean, error?: string) => void
+  ): void {
+    this.stop();
+    const Ctor = getSpeechRecCtor();
+    if (!Ctor) {
+      onStateChange(
+        false,
+        'Browser speech dictation unavailable — type or paste directly.'
+      );
+      return;
+    }
+
+    try {
+      const rec = new Ctor();
+      rec.continuous = true;
+      rec.interimResults = true;
+      rec.lang = 'en-US';
+      this.active = true;
+      rec.onresult = (ev) => {
+        let finalChunk = '';
+        let interimChunk = '';
+        for (let i = ev.resultIndex; i < ev.results.length; i++) {
+          const r = ev.results[i];
+          const piece = r[0]?.transcript ?? '';
+          if (r.isFinal) {
+            finalChunk = `${finalChunk} ${piece}`.trim();
+          } else {
+            interimChunk += piece;
+          }
+        }
+        onText(finalChunk, interimChunk.trim());
+      };
+      rec.onerror = (ev) => {
+        this.active = false;
+        onStateChange(
+          false,
+          ev.error === 'not-allowed'
+            ? 'Microphone permission declined.'
+            : 'Voice dictation paused.'
+        );
+      };
+      rec.onend = () => {
+        if (this.active) {
+          this.active = false;
+          onStateChange(false);
+        }
+      };
+      rec.start();
+      this.rec = rec;
+      onStateChange(true);
+    } catch {
+      this.active = false;
+      onStateChange(false, 'Could not start voice dictation.');
+    }
+  }
+
+  public stop(): void {
+    this.active = false;
+    if (this.rec) {
+      try {
+        this.rec.onend = null;
+        this.rec.stop();
+      } catch {
+        // ignore
+      }
+      this.rec = null;
+    }
+  }
+}
+
+/**
+ * Full Speaking Recorder (MediaRecorder audio + SpeechRecognition live transcript)
+ * with strict MediaStreamTrack.stop() cleanup on stop, tab switch, and unmount.
+ */
 export class AudioCoachRecorder {
   private recognition: SpeechRecLike | null = null;
   private stream: MediaStream | null = null;
@@ -62,28 +161,35 @@ export class AudioCoachRecorder {
 
   private isRecording = false;
   private startTimeMs = 0;
+  private maxDurationSec = 0;
   private finalTranscript = '';
   private interimTranscript = '';
   private rmsLevel = 0;
   private audioUrl: string | null = null;
-  private audioBlob: Blob | null = null;
   private error: string | null = null;
   private onUpdate: (snap: LiveAudioSnapshot) => void;
+  private onAutoStop?: (snap: LiveAudioSnapshot) => void;
 
-  constructor(onUpdate: (snap: LiveAudioSnapshot) => void) {
+  constructor(
+    onUpdate: (snap: LiveAudioSnapshot) => void,
+    onAutoStop?: (snap: LiveAudioSnapshot) => void
+  ) {
     this.onUpdate = onUpdate;
+    this.onAutoStop = onAutoStop;
   }
 
-  public async start(lang: 'en-US' | 'hi-IN' = 'en-US'): Promise<void> {
-    this.stop();
-    this.revokeUrl();
+  public async start(maxDurationSec = 60, preservePreviousUrl = false): Promise<void> {
+    this.stopTracksOnly();
+    if (!preservePreviousUrl) {
+      this.revokeUrl();
+    }
 
     this.finalTranscript = '';
     this.interimTranscript = '';
     this.rmsLevel = 0;
     this.chunks = [];
-    this.audioBlob = null;
     this.error = null;
+    this.maxDurationSec = maxDurationSec;
     this.startTimeMs = Date.now();
     this.isRecording = true;
 
@@ -93,7 +199,7 @@ export class AudioCoachRecorder {
         const rec = new Ctor();
         rec.continuous = true;
         rec.interimResults = true;
-        rec.lang = lang;
+        rec.lang = 'en-US';
         rec.onresult = (ev) => {
           let interim = '';
           for (let i = ev.resultIndex; i < ev.results.length; i++) {
@@ -110,7 +216,7 @@ export class AudioCoachRecorder {
         };
         rec.onerror = (ev) => {
           if (ev.error === 'not-allowed') {
-            this.error = 'Microphone permission declined.';
+            this.error = 'Microphone permission declined — edit transcript manually below.';
           }
           this.emit();
         };
@@ -126,14 +232,18 @@ export class AudioCoachRecorder {
         rec.start();
         this.recognition = rec;
       } catch {
-        // timer still runs
+        // fallback editable transcript handles non-STT browsers
       }
     }
 
     if (typeof navigator !== 'undefined' && navigator.mediaDevices?.getUserMedia) {
       try {
         this.stream = await navigator.mediaDevices.getUserMedia({
-          audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true },
+          audio: {
+            channelCount: 1,
+            echoCancellation: true,
+            noiseSuppression: true,
+          },
           video: false,
         });
 
@@ -155,19 +265,17 @@ export class AudioCoachRecorder {
               const blob = new Blob(this.chunks, {
                 type: mr.mimeType || 'audio/webm',
               });
-              this.audioBlob = blob;
-              this.revokeUrl();
               this.audioUrl = URL.createObjectURL(blob);
               this.emit();
             }
           };
-          mr.start(500);
+          mr.start(350);
           this.mediaRecorder = mr;
         }
 
         const AudioCtx =
           window.AudioContext ||
-          (window as unknown as { webkitAudioContext: typeof AudioContext })
+          (window as unknown as { webkitAudioContext?: typeof AudioContext })
             .webkitAudioContext;
         if (AudioCtx) {
           this.audioCtx = new AudioCtx();
@@ -178,18 +286,26 @@ export class AudioCoachRecorder {
           this.pollRms();
         }
       } catch {
-        this.error = 'Mic audio unavailable — timer & manual pacing remain active.';
+        this.error =
+          'Microphone audio unavailable — timer & editable transcript remain active.';
       }
     }
 
     this.timerId = window.setInterval(() => {
-      if (this.isRecording) this.emit();
+      if (!this.isRecording) return;
+      const elapsed = Math.round((Date.now() - this.startTimeMs) / 1000);
+      if (this.maxDurationSec > 0 && elapsed >= this.maxDurationSec) {
+        const finalSnap = this.stop();
+        this.onAutoStop?.(finalSnap);
+        return;
+      }
+      this.emit();
     }, 250);
 
     this.emit();
   }
 
-  public stop(): LiveAudioSnapshot {
+  private stopTracksOnly(): void {
     this.isRecording = false;
     if (this.timerId !== null) {
       clearInterval(this.timerId);
@@ -217,6 +333,7 @@ export class AudioCoachRecorder {
     }
     this.mediaRecorder = null;
 
+    // Strict MediaStreamTrack.stop() cleanup
     if (this.stream) {
       for (const track of this.stream.getTracks()) {
         try {
@@ -237,18 +354,27 @@ export class AudioCoachRecorder {
     }
     this.analyser = null;
     this.rmsLevel = 0;
+  }
 
+  public stop(): LiveAudioSnapshot {
+    this.stopTracksOnly();
+    if (this.interimTranscript) {
+      this.finalTranscript = `${this.finalTranscript} ${this.interimTranscript}`.trim();
+      this.interimTranscript = '';
+    }
     const snap = this.buildSnapshot();
     this.onUpdate(snap);
     return snap;
   }
 
-  public dispose(): void {
-    this.stop();
-    this.revokeUrl();
+  public dispose(keepAudioUrl = false): void {
+    this.stopTracksOnly();
+    if (!keepAudioUrl) {
+      this.revokeUrl();
+    }
   }
 
-  private revokeUrl(): void {
+  public revokeUrl(): void {
     if (this.audioUrl) {
       try {
         URL.revokeObjectURL(this.audioUrl);
@@ -278,70 +404,27 @@ export class AudioCoachRecorder {
         ? Math.max(0, Math.round((Date.now() - this.startTimeMs) / 1000))
         : 0;
     const combined = `${this.finalTranscript} ${this.interimTranscript}`.trim();
-    const wordCount = combined ? combined.split(/\s+/).filter(Boolean).length : 0;
-    const mins = Math.max(durationSec / 60, 1 / 60);
-    const wpm = durationSec >= 2 && wordCount > 0 ? Math.round(wordCount / mins) : 0;
-    const fillerCount = (combined.match(FILLER_REGEX) ?? []).length;
-    const fillerPerMin =
-      durationSec >= 3 ? Number((fillerCount / mins).toFixed(1)) : 0;
+    const { wordCount, wpm, fillerCount } = computeSpeechMetrics(
+      combined,
+      durationSec
+    );
 
     return {
       isRecording: this.isRecording,
+      sttSupported: isSpeechRecognitionSupported(),
       transcript: this.finalTranscript,
       interimTranscript: this.interimTranscript,
       durationSec,
       wordCount,
       wpm,
       fillerCount,
-      fillerPerMin,
       rmsLevel: this.rmsLevel,
       audioUrl: this.audioUrl,
-      audioBlob: this.audioBlob,
       error: this.error,
     };
   }
 
   private emit(): void {
     this.onUpdate(this.buildSnapshot());
-  }
-}
-
-export function speakText(
-  text: string,
-  options: {
-    lang?: 'en-US' | 'hi-IN';
-    rate?: number;
-    muted?: boolean;
-    onEnd?: () => void;
-  } = {}
-): void {
-  if (
-    options.muted ||
-    typeof window === 'undefined' ||
-    !('speechSynthesis' in window)
-  ) {
-    options.onEnd?.();
-    return;
-  }
-  try {
-    window.speechSynthesis.cancel();
-    const utter = new SpeechSynthesisUtterance(text);
-    utter.lang = options.lang ?? 'en-US';
-    utter.rate = options.rate ?? 1.0;
-    utter.onend = () => options.onEnd?.();
-    utter.onerror = () => options.onEnd?.();
-    window.speechSynthesis.speak(utter);
-  } catch {
-    options.onEnd?.();
-  }
-}
-
-export function stopSpeaking(): void {
-  if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-    try {
-      window.speechSynthesis.cancel();
-    } catch {
-      // ignore
-    }
   }
 }

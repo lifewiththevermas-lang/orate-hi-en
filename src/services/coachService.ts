@@ -1,34 +1,58 @@
-import type { AiSettings, QuickPolishResult } from '../types';
+import type {
+  AiOverrideSettings,
+  DraftCoachResponse,
+  DraftStance,
+  PushbackCoachResponse,
+  SpeakCoachResponse,
+  SpeakFrameworkId,
+} from '../types';
 
 const GEMINI_BASE = 'https://generativelanguage.googleapis.com/v1beta/models';
 
-export async function checkServerAiStatus(): Promise<{
+export class CoachApiError extends Error {
+  public readonly code: string;
+  public readonly status: number;
+
+  constructor(message: string, code = 'COACH_ERROR', status = 500) {
+    super(message);
+    this.name = 'CoachApiError';
+    this.code = code;
+    this.status = status;
+  }
+}
+
+export async function checkServerCoachStatus(): Promise<{
   configured: boolean;
+  reachable: boolean;
   model?: string;
 }> {
   try {
     const res = await fetch('/api/coach', { method: 'GET' });
-    if (!res.ok) return { configured: false };
     const ct = res.headers.get('content-type') || '';
-    if (!ct.includes('application/json')) return { configured: false };
-    const data = (await res.json()) as { configured?: boolean; model?: string };
+    if (!res.ok || !ct.includes('application/json')) {
+      return { configured: false, reachable: false };
+    }
+    const data = (await res.json()) as {
+      configured?: boolean;
+      model?: string;
+    };
     return {
       configured: Boolean(data.configured),
+      reachable: true,
       model: data.model,
     };
   } catch {
-    return { configured: false };
+    return { configured: false, reachable: false };
   }
 }
 
-async function callGeminiDirect(
-  parts: Record<string, unknown>[],
-  ai: AiSettings,
-  expectJson = true
-): Promise<string | null> {
+async function callAdminLocalOverride<T>(
+  prompt: string,
+  ai: AiOverrideSettings
+): Promise<T> {
   const key = ai.apiKey.trim();
-  if (!key) return null;
-  const model = ai.model || 'gemini-2.5-flash';
+  const model =
+    !ai.model || /^gemini-[12]\./.test(ai.model) ? 'gemini-helium' : ai.model;
   const res = await fetch(
     `${GEMINI_BASE}/${encodeURIComponent(
       model
@@ -37,164 +61,221 @@ async function callGeminiDirect(
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        contents: [{ role: 'user', parts }],
-        generationConfig: expectJson
-          ? { temperature: 0.4, responseMimeType: 'application/json' }
-          : { temperature: 0.6 },
+        contents: [{ role: 'user', parts: [{ text: prompt }] }],
+        generationConfig: {
+          temperature: 0.3,
+          responseMimeType: 'application/json',
+        },
       }),
     }
   );
-  if (!res.ok) throw new Error(`Gemini API HTTP ${res.status}`);
-  const data = (await res.json()) as {
+  if (!res.ok) {
+    throw new CoachApiError(
+      `Gemini override returned HTTP ${res.status}.`,
+      `OVERRIDE_${res.status}`,
+      res.status
+    );
+  }
+  const payload = (await res.json()) as {
     candidates?: { content?: { parts?: { text?: string }[] } }[];
   };
-  return data.candidates?.[0]?.content?.parts?.[0]?.text?.trim() ?? null;
+  const raw = payload.candidates?.[0]?.content?.parts?.[0]?.text?.trim() ?? '';
+  if (!raw) {
+    throw new CoachApiError(
+      'Empty JSON response from Gemini override.',
+      'EMPTY_RESPONSE',
+      502
+    );
+  }
+  return JSON.parse(
+    raw.replace(/^```json\s*/i, '').replace(/```$/i, '').trim()
+  ) as T;
 }
 
-export async function testGeminiConnection(
-  ai: AiSettings
+async function postServerCoach<T>(
+  payload: Record<string, unknown>
+): Promise<T> {
+  let res: Response;
+  try {
+    res = await fetch('/api/coach', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+  } catch {
+    throw new CoachApiError(
+      'Network offline or /api/coach unreachable. Check your connection and tap Retry.',
+      'NETWORK_OFFLINE',
+      0
+    );
+  }
+
+  const ct = res.headers.get('content-type') || '';
+  if (!ct.includes('application/json')) {
+    throw new CoachApiError(
+      `Server /api/coach endpoint unavailable (HTTP ${res.status || 404}). Deploy on Vercel with GEMINI_API_KEY to enable live AI coaching.`,
+      'API_ROUTE_UNAVAILABLE',
+      res.status || 404
+    );
+  }
+
+  const json = (await res.json()) as {
+    ok?: boolean;
+    data?: T;
+    error?: string;
+    code?: string;
+  };
+
+  if (!res.ok || !json.ok || !json.data) {
+    throw new CoachApiError(
+      json.error || `Coach API failed (HTTP ${res.status}).`,
+      json.code || `HTTP_${res.status}`,
+      res.status
+    );
+  }
+
+  return json.data;
+}
+
+export async function testCoachConnection(
+  ai: AiOverrideSettings
 ): Promise<{ ok: boolean; message: string }> {
-  // If Admin entered a local override key, test it directly
   if (ai.apiKey.trim()) {
     try {
-      const reply = await callGeminiDirect(
-        [{ text: 'Reply with two words: Orate Ready' }],
-        ai,
-        false
+      await callAdminLocalOverride<{ status?: string }>(
+        'Return JSON: {"status":"Orate Live"}',
+        ai
       );
-      return reply
-        ? {
-            ok: true,
-            message: `Local override connected (${ai.model}): "${reply.slice(0, 40)}"`,
-          }
-        : { ok: false, message: 'Empty response from Gemini API.' };
+      return {
+        ok: true,
+        message: `Local override connected (${ai.model || 'gemini-helium'}).`,
+      };
     } catch (err) {
       return {
         ok: false,
-        message: err instanceof Error ? err.message : 'Connection failed',
+        message: err instanceof Error ? err.message : 'Local override failed.',
       };
     }
   }
 
-  // Otherwise test the server-level Vercel /api/coach route
   try {
     const res = await fetch('/api/coach', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ action: 'ping' }),
+      body: JSON.stringify({ mode: 'ping' }),
     });
     const ct = res.headers.get('content-type') || '';
     if (!ct.includes('application/json')) {
       return {
         ok: false,
         message:
-          'Server /api/coach is not active in local preview. Enter a local override key or deploy to Vercel with GEMINI_API_KEY.',
+          'Server /api/coach is not running in static Vite preview. Enter a local override key or run on Vercel.',
       };
     }
     const data = (await res.json()) as {
       ok?: boolean;
       model?: string;
-      reply?: string;
       error?: string;
     };
     if (!res.ok || !data.ok) {
       return {
         ok: false,
-        message: data.error || `Server AI unavailable (HTTP ${res.status}).`,
+        message: data.error || `Server returned HTTP ${res.status}.`,
       };
     }
     return {
       ok: true,
-      message: `Server AI connected (${data.model || 'gemini'}): "${(data.reply || 'Ready').slice(0, 40)}"`,
+      message: `Server /api/coach live (${data.model || 'gemini-helium'}).`,
     };
   } catch {
-    return {
-      ok: false,
-      message: 'Offline or server /api/coach unreachable. Local Coach remains active.',
-    };
+    return { ok: false, message: 'Network unreachable.' };
   }
 }
 
-export async function polishDraftHindiToEnglish(params: {
-  draft: string;
-  ai: AiSettings;
-  serverAiConfigured?: boolean;
-}): Promise<QuickPolishResult> {
-  const { draft, ai, serverAiConfigured } = params;
-
-  // 1. Admin local override key (if explicitly configured in #admin)
-  if (ai.apiKey.trim()) {
-    try {
-      const prompt = `You are Orate, a warm English communication coach for Hindi-background learners.
-Rewrite the draft into 3 natural English tones + 1 short English principle note + 1 short Hindi bridge explanation.
-Return STRICT JSON:
-{"executiveDirect":"...","warmDiplomatic":"...","assertiveBoundary":"...","chanakyaNoteEn":"...","chanakyaNoteHi":"..."}
-Draft: """${draft}"""`;
-      const raw = await callGeminiDirect([{ text: prompt }], ai, true);
-      if (raw) {
-        const parsed = JSON.parse(
-          raw.replace(/^```json\s*/i, '').replace(/```$/i, '').trim()
-        ) as Omit<QuickPolishResult, 'source'>;
-        if (
-          parsed.executiveDirect &&
-          parsed.warmDiplomatic &&
-          parsed.assertiveBoundary
-        ) {
-          return { ...parsed, source: 'ai' };
-        }
-      }
-    } catch {
-      // fall through honestly to local coach
-    }
-  } else if (serverAiConfigured) {
-    // 2. Server-level Vercel /api/coach route
-    try {
-      const res = await fetch('/api/coach', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'polish', draft }),
-      });
-      if (res.ok) {
-        const data = (await res.json()) as {
-          ok?: boolean;
-          result?: QuickPolishResult;
-        };
-        if (data.ok && data.result?.executiveDirect) {
-          return { ...data.result, source: 'ai' };
-        }
-      }
-    } catch {
-      // fall through honestly to local coach
-    }
+export async function runDraftCoach(params: {
+  text: string;
+  stance: DraftStance;
+  subtleWit: boolean;
+  hindiBridge: boolean;
+  aiOverride: AiOverrideSettings;
+}): Promise<DraftCoachResponse> {
+  const { text, stance, subtleWit, hindiBridge, aiOverride } = params;
+  if (aiOverride.apiKey.trim()) {
+    const prompt = `You are Orate, a sharp executive communication coach.
+Reframe the user's draft in stance "${stance}" (subtleWit=${subtleWit}).
+Return STRICT JSON: {"rewrite":"...","structuralCritique":["bullet 1","bullet 2"],"ruleApplied":"..."${hindiBridge ? ',"hindiNote":"1 concise Hindi line explaining the strategic shift"' : ''}}
+Draft: """${text.slice(0, 4000)}"""`;
+    return callAdminLocalOverride<DraftCoachResponse>(prompt, aiOverride);
   }
+  return postServerCoach<DraftCoachResponse>({
+    mode: 'draft',
+    text,
+    stance,
+    subtleWit,
+    hindiBridge,
+  });
+}
 
-  // 3. Honest deterministic offline local coach
-  const cleaned = draft
-    .trim()
-    .replace(/\s+/g, ' ')
-    .replace(
-      /\b(hey,?\s*)?(just wanted to check in( again)?,?\s*|just wanted to\s+|sorry to bother you,?\s*|actually,?\s*|basically,?\s*)/gi,
-      ''
-    )
-    .replace(/\brevert back\b/gi, 'reply')
-    .replace(/\basap\b/gi, 'by end of day')
-    .replace(/!+/g, '.')
-    .replace(/^[,.\s]+/, '')
-    .trim();
+export async function runSpeakCoach(params: {
+  text: string;
+  framework: SpeakFrameworkId;
+  topic: string;
+  wpm: number;
+  fillers: number;
+  durationSec: number;
+  hindiBridge: boolean;
+  aiOverride: AiOverrideSettings;
+}): Promise<SpeakCoachResponse> {
+  const {
+    text,
+    framework,
+    topic,
+    wpm,
+    fillers,
+    durationSec,
+    hindiBridge,
+    aiOverride,
+  } = params;
+  if (aiOverride.apiKey.trim()) {
+    const prompt = `You are Orate, an executive spoken-delivery coach.
+Evaluate against "${framework}" on topic "${topic}" (${durationSec}s, ${wpm} WPM, ${fillers} fillers).
+Return STRICT JSON: {"strongestLine":"...","mainLeak":"...","concreteAdjustment":"..."${hindiBridge ? ',"hindiNote":"1 concise Hindi coaching line"' : ''}}
+Transcript: """${text.slice(0, 4000)}"""`;
+    return callAdminLocalOverride<SpeakCoachResponse>(prompt, aiOverride);
+  }
+  return postServerCoach<SpeakCoachResponse>({
+    mode: 'speak',
+    text,
+    framework,
+    topic,
+    wpm,
+    fillers,
+    durationSec,
+    hindiBridge,
+  });
+}
 
-  const core = cleaned
-    ? cleaned.charAt(0).toUpperCase() + cleaned.slice(1)
-    : 'Let us align on the next step today.';
-  const sentence = /[.?!]$/.test(core) ? core : `${core}.`;
-
-  return {
-    executiveDirect: `Bottom line: ${sentence} Please confirm timing so we stay on track.`,
-    warmDiplomatic: `Thanks for your help on this. ${sentence} Let me know what works best on your side.`,
-    assertiveBoundary: `I appreciate you reaching out. ${sentence} To protect quality on my current commitments, this is what I can reliably support.`,
-    chanakyaNoteEn:
-      'Local Coach Rule: Remove hedging openers ("just", "sorry") so your message sounds calm and clear.',
-    chanakyaNoteHi:
-      'हिंदी संकेत: शुरुआत से "just" और "sorry" हटाने पर आपका संदेश शांत और आत्मविश्वासी लगता है।',
-    source: 'local',
-  };
+export async function runPushbackCoach(params: {
+  text: string;
+  category: string;
+  scenarioPrompt: string;
+  hindiBridge: boolean;
+  aiOverride: AiOverrideSettings;
+}): Promise<PushbackCoachResponse> {
+  const { text, category, scenarioPrompt, hindiBridge, aiOverride } = params;
+  if (aiOverride.apiKey.trim()) {
+    const prompt = `You are Orate, a Chanakya-inspired executive composure coach.
+Category: ${category}
+Pressure Prompt: "${scenarioPrompt}"
+Return STRICT JSON: {"readTheRoom":"...","trapAssessment":"...","calmDiplomaticLine":"...","firmBoundaryLine":"...","ruleToRemember":"..."${hindiBridge ? ',"hindiNote":"1 concise Hindi strategic takeaway"' : ''}}
+User Response: """${text.slice(0, 4000)}"""`;
+    return callAdminLocalOverride<PushbackCoachResponse>(prompt, aiOverride);
+  }
+  return postServerCoach<PushbackCoachResponse>({
+    mode: 'pushback',
+    text,
+    category,
+    scenarioPrompt,
+    hindiBridge,
+  });
 }
