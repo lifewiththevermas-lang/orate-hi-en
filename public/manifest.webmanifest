@@ -1,0 +1,18 @@
+{
+  "name": "Orate — Communication Coach",
+  "short_name": "Orate",
+  "description": "Calm, coach-led Hindi to English communication & confidence PWA.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0B1120",
+  "theme_color": "#0B1120",
+  "orientation": "portrait-primary",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
