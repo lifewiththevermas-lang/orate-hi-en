@@ -21,6 +21,7 @@ import {
   clearAdminPortalUrl,
   isAdminPortalUrl,
 } from './services/adminAuthService';
+import { checkServerAiStatus } from './services/coachService';
 
 export const App: React.FC = () => {
   const [state, setState] = useState<OrateState>(() => loadState());
@@ -31,12 +32,23 @@ export const App: React.FC = () => {
   const [adminPortalOpen, setAdminPortalOpen] = useState<boolean>(() =>
     isAdminPortalUrl()
   );
+  const [serverAiConfigured, setServerAiConfigured] = useState(false);
   const [quickHelpOpen, setQuickHelpOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
 
   useEffect(() => {
     saveState(state);
   }, [state]);
+
+  useEffect(() => {
+    let active = true;
+    void checkServerAiStatus().then((res) => {
+      if (active) setServerAiConfigured(res.configured);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   useEffect(() => {
     const syncAdminRoute = () => setAdminPortalOpen(isAdminPortalUrl());
@@ -48,7 +60,7 @@ export const App: React.FC = () => {
     };
   }, []);
 
-  const aiConnected = Boolean(state.ai.apiKey.trim());
+  const aiConnected = serverAiConfigured || Boolean(state.ai.apiKey.trim());
   const needsIntake = !state.profile || recheckingIntake;
 
   const handleCompleteIntake = (
@@ -99,9 +111,13 @@ export const App: React.FC = () => {
         {adminPortalOpen ? (
           <AdminPortalView
             state={state}
+            serverAiConfigured={serverAiConfigured}
+            onUpdateState={setState}
             onExitAdmin={() => {
               clearAdminPortalUrl();
               setAdminPortalOpen(false);
+              setTeacherConsoleOpen(false);
+              setActiveSessionStudio(null);
             }}
           />
         ) : needsIntake ? (
@@ -158,12 +174,14 @@ export const App: React.FC = () => {
       <QuickHelpModal
         open={quickHelpOpen}
         state={state}
+        serverAiConfigured={serverAiConfigured}
         onClose={() => setQuickHelpOpen(false)}
       />
 
       <SettingsModal
         open={settingsOpen}
         state={state}
+        serverAiConfigured={serverAiConfigured}
         onClose={() => setSettingsOpen(false)}
         onOpenTeacherConsole={() => {
           setActiveSessionStudio(null);

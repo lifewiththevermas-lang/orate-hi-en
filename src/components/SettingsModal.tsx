@@ -1,60 +1,39 @@
 import React, { useRef, useState } from 'react';
 import {
-  AlertCircle,
-  CheckCircle2,
+  Cpu,
   Download,
   GraduationCap,
-  KeyRound,
-  RefreshCw,
   RotateCcw,
   Upload,
   X,
 } from 'lucide-react';
 import type { OrateState } from '../types';
-import { testGeminiConnection } from '../services/coachService';
 import {
   exportProgressJson,
   importHomePackJson,
   importProgressJson,
 } from '../services/storageService';
-import { CustomDropdown } from './CustomDropdown';
 import { StudioCreditBadge } from './StudioCreditBadge';
 
 interface SettingsModalProps {
   open: boolean;
   state: OrateState;
+  serverAiConfigured: boolean;
   onClose: () => void;
   onOpenTeacherConsole: () => void;
   onUpdateState: (updater: (prev: OrateState) => OrateState) => void;
   onResetAll: () => void;
 }
 
-const MODELS = [
-  {
-    value: 'gemini-2.5-flash',
-    label: 'Gemini 2.5 Flash (Recommended)',
-    description: 'Fastest for live roleplay, audio & rewrites',
-  },
-  {
-    value: 'gemini-2.5-pro',
-    label: 'Gemini 2.5 Pro',
-    description: 'Deepest nuance for Mastery & Strategy',
-  },
-];
-
 export const SettingsModal: React.FC<SettingsModalProps> = ({
   open,
   state,
+  serverAiConfigured,
   onClose,
   onOpenTeacherConsole,
   onUpdateState,
   onResetAll,
 }) => {
-  const [testing, setTesting] = useState(false);
-  const [testResult, setTestResult] = useState<{
-    ok: boolean;
-    message: string;
-  } | null>(null);
   const [importMsg, setImportMsg] = useState<string | null>(null);
   const [confirmReset, setConfirmReset] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -62,19 +41,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
   if (!open) return null;
 
-  const handleTest = async () => {
-    setTesting(true);
-    setTestResult(null);
-    const res = await testGeminiConnection(state.ai);
-    setTestResult(res);
-    setTesting(false);
-    if (res.ok) {
-      onUpdateState((prev) => ({
-        ...prev,
-        ai: { ...prev.ai, lastVerifiedAt: new Date().toISOString() },
-      }));
-    }
-  };
+  const aiActive = serverAiConfigured || Boolean(state.ai.apiKey.trim());
 
   const handleExport = () => {
     const blob = new Blob([exportProgressJson(state)], {
@@ -126,7 +93,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       aria-label="Settings"
     >
       <div className="flex max-h-[88dvh] w-full max-w-md flex-col overflow-hidden rounded-2xl border border-white/10 bg-[#0B1120] shadow-2xl">
-        <div className="flex items-center justify-between border-b border-white/10 px-4 py-3">
+        <div className="flex shrink-0 items-center justify-between border-b border-white/10 px-4 py-3">
           <h2 className="text-base font-bold text-slate-100">
             Settings &amp; Progress
           </h2>
@@ -134,13 +101,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             type="button"
             onClick={onClose}
             aria-label="Close Settings"
-            className="flex h-10 w-10 items-center justify-center rounded-lg text-slate-400 hover:bg-white/5 hover:text-white"
+            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg text-slate-400 hover:bg-white/5 hover:text-white"
           >
             <X className="h-5 w-5" />
           </button>
         </div>
 
-        <div className="stage-scroll flex-1 space-y-4 overflow-y-auto p-4">
+        <div className="stage-scroll min-h-0 flex-1 space-y-4 overflow-y-auto p-4">
           <section className="space-y-3 rounded-xl border border-white/10 bg-[#111827] p-3.5">
             <label className="block">
               <span className="mb-1 block text-xs text-slate-400">Your Name</span>
@@ -177,89 +144,35 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             </button>
           </section>
 
-          <section className="space-y-3 rounded-xl border border-white/10 bg-[#111827] p-3.5">
-            <div className="flex items-center justify-between gap-2">
+          {/* Calm Coaching Engine Status (Zero API Key / Model Controls for Regular Users) */}
+          <section className="space-y-2.5 rounded-xl border border-white/10 bg-[#111827] p-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
-                <KeyRound className="h-4 w-4 text-amber-400" />
+                <Cpu className="h-4 w-4 shrink-0 text-teal-400" />
                 <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-300">
-                  Optional BYOK Gemini AI
+                  Coaching Engine
                 </h3>
               </div>
-              <span className="shrink-0 whitespace-nowrap rounded-full bg-teal-500/15 px-2 py-0.5 text-[11px] font-medium text-teal-300">
-                100% Optional
+              <span
+                className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-bold ${
+                  aiActive
+                    ? 'border-teal-500/40 bg-teal-500/15 text-teal-200'
+                    : 'border-amber-500/35 bg-amber-500/10 text-amber-200'
+                }`}
+              >
+                <span
+                  className={`h-1.5 w-1.5 rounded-full ${
+                    aiActive ? 'bg-teal-400' : 'bg-amber-400'
+                  }`}
+                />
+                {aiActive ? 'Server AI Active' : 'Local Coach Active'}
               </span>
             </div>
             <p className="text-xs leading-relaxed text-slate-400">
-              harper.js linting, CCC, NGSL glosses, Playbook, and 3/2/1 timers
-              work offline with zero key. Add your own Gemini key (stored only
-              locally) for live roleplay and custom rewrites.
+              {aiActive
+                ? 'Server-managed AI coaching is connected alongside offline harper.js linting, CCC spelling, and Leitner Vault.'
+                : 'Running 100% locally on your device — harper.js grammar linting, CCC spelling, NGSL glosses, 3/2/1 speaking timers, and Teacher Console all work offline.'}
             </p>
-            <input
-              type="password"
-              value={state.ai.apiKey}
-              onChange={(e) => {
-                setTestResult(null);
-                onUpdateState((prev) => ({
-                  ...prev,
-                  ai: { ...prev.ai, apiKey: e.target.value, lastVerifiedAt: null },
-                }));
-              }}
-              placeholder="AIza..."
-              autoComplete="off"
-              className="min-h-[48px] w-full rounded-xl border border-white/10 bg-slate-950/70 px-3.5 text-base text-slate-100 focus:border-teal-400 focus:outline-none"
-            />
-
-            <CustomDropdown
-              label="Gemini Model"
-              value={state.ai.model}
-              options={MODELS}
-              onChange={(model) =>
-                onUpdateState((prev) => ({ ...prev, ai: { ...prev.ai, model } }))
-              }
-            />
-
-            <div className="flex gap-2">
-              <button
-                type="button"
-                disabled={testing}
-                onClick={handleTest}
-                className="inline-flex min-h-[48px] flex-1 items-center justify-center gap-2 rounded-xl bg-teal-500 px-3 text-sm font-bold text-slate-950 active:scale-[0.98] disabled:opacity-60"
-              >
-                <RefreshCw className={`h-4 w-4 ${testing ? 'animate-spin' : ''}`} />
-                {testing ? 'Testing…' : 'Test Connection'}
-              </button>
-              {state.ai.apiKey && (
-                <button
-                  type="button"
-                  onClick={() =>
-                    onUpdateState((prev) => ({
-                      ...prev,
-                      ai: { ...prev.ai, apiKey: '', lastVerifiedAt: null },
-                    }))
-                  }
-                  className="min-h-[48px] rounded-xl border border-white/10 px-3 text-xs text-slate-300"
-                >
-                  Clear
-                </button>
-              )}
-            </div>
-
-            {testResult && (
-              <div
-                className={`flex items-start gap-2 rounded-xl border p-2.5 text-xs ${
-                  testResult.ok
-                    ? 'border-teal-500/40 bg-teal-500/10 text-teal-200'
-                    : 'border-amber-500/40 bg-amber-500/10 text-amber-200'
-                }`}
-              >
-                {testResult.ok ? (
-                  <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-teal-400" />
-                ) : (
-                  <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
-                )}
-                <span>{testResult.message}</span>
-              </div>
-            )}
           </section>
 
           <section className="space-y-2.5 rounded-xl border border-white/10 bg-[#111827] p-3.5">

@@ -7,12 +7,14 @@ import { polishDraftHindiToEnglish } from '../services/coachService';
 interface QuickHelpModalProps {
   open: boolean;
   state: OrateState;
+  serverAiConfigured?: boolean;
   onClose: () => void;
 }
 
 export const QuickHelpModal: React.FC<QuickHelpModalProps> = ({
   open,
   state,
+  serverAiConfigured = false,
   onClose,
 }) => {
   const [tab, setTab] = useState<'draft' | 'phrases'>('draft');
@@ -28,7 +30,11 @@ export const QuickHelpModal: React.FC<QuickHelpModalProps> = ({
   const handlePolish = async () => {
     if (!draft.trim() || loading) return;
     setLoading(true);
-    const res = await polishDraftHindiToEnglish({ draft, ai: state.ai });
+    const res = await polishDraftHindiToEnglish({
+      draft,
+      ai: state.ai,
+      serverAiConfigured,
+    });
     setResult(res);
     setLoading(false);
   };

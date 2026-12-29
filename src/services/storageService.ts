@@ -459,27 +459,49 @@ export function importHomePackJson(
     const prompts = Array.isArray(parsed.speakingPrompts)
       ? parsed.speakingPrompts
       : [];
-    let nextState = state;
+    const today = getTodayIso();
+    const mergedVault: Record<string, VaultItem> = { ...state.vault };
+    let addedCount = 0;
+    let keptCount = 0;
     for (const w of words) {
-      if (w?.word?.trim()) {
-        nextState = saveToVault(
-          nextState,
-          {
-            kind: 'spelling',
-            text: w.word.trim(),
-            hindiHint: w.hindiHint?.trim() || undefined,
-            note: w.note?.trim() || `Home Pack • ${parsed.className || 'Class'}`,
-          },
-          'missed'
-        );
+      const clean = w?.word?.trim();
+      if (!clean) continue;
+      const existing = Object.values(mergedVault).find(
+        (v) => v.text.toLowerCase() === clean.toLowerCase()
+      );
+      if (existing) {
+        keptCount += 1;
+        mergedVault[existing.id] = {
+          ...existing,
+          hindiHint: existing.hindiHint || w.hindiHint?.trim() || undefined,
+          note:
+            existing.note ||
+            w.note?.trim() ||
+            `Home Pack • ${parsed.className || 'Class'}`,
+        };
+      } else {
+        addedCount += 1;
+        const id = `hp-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+        mergedVault[id] = {
+          id,
+          kind: 'spelling',
+          text: clean,
+          hindiHint: w.hindiHint?.trim() || undefined,
+          note: w.note?.trim() || `Home Pack • ${parsed.className || 'Class'}`,
+          box: 1,
+          nextReviewDate: today,
+          timesMissed: 0,
+          timesCorrect: 0,
+        };
       }
     }
-    nextState = {
-      ...nextState,
-      displayName: parsed.studentNickname?.trim() || nextState.displayName,
-      profile: nextState.profile
-        ? { ...nextState.profile, joinCode: parsed.joinCode || nextState.profile.joinCode }
-        : nextState.profile,
+    const nextState: OrateState = {
+      ...state,
+      vault: mergedVault,
+      displayName: parsed.studentNickname?.trim() || state.displayName,
+      profile: state.profile
+        ? { ...state.profile, joinCode: parsed.joinCode || state.profile.joinCode }
+        : state.profile,
       activeHomePack: {
         classId: parsed.classId || 'pack',
         className: parsed.className || 'Class Home Pack',
@@ -495,7 +517,7 @@ export function importHomePackJson(
     return {
       ok: true,
       state: nextState,
-      summary: `Loaded ${words.length} words & ${prompts.length} prompts from ${parsed.className || 'Class'} (${parsed.joinCode || 'LOCAL'}).`,
+      summary: `Merged Home Pack from ${parsed.className || 'Class'} (${parsed.joinCode || 'LOCAL'}): ${addedCount} new words added, ${keptCount} existing kept.`,
     };
   } catch {
     return { ok: false, error: 'Could not read Home Pack JSON.' };

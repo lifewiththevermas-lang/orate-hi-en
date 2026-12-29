@@ -2,7 +2,26 @@ import type { AiSettings, QuickPolishResult } from '../types';
 
 const GEMINI_BASE = 'https://generativelanguage.googleapis.com/v1beta/models';
 
-async function callGemini(
+export async function checkServerAiStatus(): Promise<{
+  configured: boolean;
+  model?: string;
+}> {
+  try {
+    const res = await fetch('/api/coach', { method: 'GET' });
+    if (!res.ok) return { configured: false };
+    const ct = res.headers.get('content-type') || '';
+    if (!ct.includes('application/json')) return { configured: false };
+    const data = (await res.json()) as { configured?: boolean; model?: string };
+    return {
+      configured: Boolean(data.configured),
+      model: data.model,
+    };
+  } catch {
+    return { configured: false };
+  }
+}
+
+async function callGeminiDirect(
   parts: Record<string, unknown>[],
   ai: AiSettings,
   expectJson = true
@@ -35,22 +54,63 @@ async function callGemini(
 export async function testGeminiConnection(
   ai: AiSettings
 ): Promise<{ ok: boolean; message: string }> {
-  if (!ai.apiKey.trim()) {
-    return { ok: false, message: 'Enter a Gemini API key first.' };
+  // If Admin entered a local override key, test it directly
+  if (ai.apiKey.trim()) {
+    try {
+      const reply = await callGeminiDirect(
+        [{ text: 'Reply with two words: Orate Ready' }],
+        ai,
+        false
+      );
+      return reply
+        ? {
+            ok: true,
+            message: `Local override connected (${ai.model}): "${reply.slice(0, 40)}"`,
+          }
+        : { ok: false, message: 'Empty response from Gemini API.' };
+    } catch (err) {
+      return {
+        ok: false,
+        message: err instanceof Error ? err.message : 'Connection failed',
+      };
+    }
   }
+
+  // Otherwise test the server-level Vercel /api/coach route
   try {
-    const reply = await callGemini(
-      [{ text: 'Reply with two words: Orate Ready' }],
-      ai,
-      false
-    );
-    return reply
-      ? { ok: true, message: `Connected (${ai.model}): "${reply.slice(0, 40)}"` }
-      : { ok: false, message: 'Empty response from Gemini API.' };
-  } catch (err) {
+    const res = await fetch('/api/coach', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'ping' }),
+    });
+    const ct = res.headers.get('content-type') || '';
+    if (!ct.includes('application/json')) {
+      return {
+        ok: false,
+        message:
+          'Server /api/coach is not active in local preview. Enter a local override key or deploy to Vercel with GEMINI_API_KEY.',
+      };
+    }
+    const data = (await res.json()) as {
+      ok?: boolean;
+      model?: string;
+      reply?: string;
+      error?: string;
+    };
+    if (!res.ok || !data.ok) {
+      return {
+        ok: false,
+        message: data.error || `Server AI unavailable (HTTP ${res.status}).`,
+      };
+    }
+    return {
+      ok: true,
+      message: `Server AI connected (${data.model || 'gemini'}): "${(data.reply || 'Ready').slice(0, 40)}"`,
+    };
+  } catch {
     return {
       ok: false,
-      message: err instanceof Error ? err.message : 'Connection failed',
+      message: 'Offline or server /api/coach unreachable. Local Coach remains active.',
     };
   }
 }
@@ -58,9 +118,11 @@ export async function testGeminiConnection(
 export async function polishDraftHindiToEnglish(params: {
   draft: string;
   ai: AiSettings;
+  serverAiConfigured?: boolean;
 }): Promise<QuickPolishResult> {
-  const { draft, ai } = params;
+  const { draft, ai, serverAiConfigured } = params;
 
+  // 1. Admin local override key (if explicitly configured in #admin)
   if (ai.apiKey.trim()) {
     try {
       const prompt = `You are Orate, a warm English communication coach for Hindi-background learners.
@@ -68,20 +130,45 @@ Rewrite the draft into 3 natural English tones + 1 short English principle note 
 Return STRICT JSON:
 {"executiveDirect":"...","warmDiplomatic":"...","assertiveBoundary":"...","chanakyaNoteEn":"...","chanakyaNoteHi":"..."}
 Draft: """${draft}"""`;
-      const raw = await callGemini([{ text: prompt }], ai, true);
+      const raw = await callGeminiDirect([{ text: prompt }], ai, true);
       if (raw) {
         const parsed = JSON.parse(
           raw.replace(/^```json\s*/i, '').replace(/```$/i, '').trim()
         ) as Omit<QuickPolishResult, 'source'>;
-        if (parsed.executiveDirect && parsed.warmDiplomatic && parsed.assertiveBoundary) {
+        if (
+          parsed.executiveDirect &&
+          parsed.warmDiplomatic &&
+          parsed.assertiveBoundary
+        ) {
           return { ...parsed, source: 'ai' };
         }
       }
     } catch {
-      // fall through cleanly to deterministic local mode
+      // fall through honestly to local coach
+    }
+  } else if (serverAiConfigured) {
+    // 2. Server-level Vercel /api/coach route
+    try {
+      const res = await fetch('/api/coach', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'polish', draft }),
+      });
+      if (res.ok) {
+        const data = (await res.json()) as {
+          ok?: boolean;
+          result?: QuickPolishResult;
+        };
+        if (data.ok && data.result?.executiveDirect) {
+          return { ...data.result, source: 'ai' };
+        }
+      }
+    } catch {
+      // fall through honestly to local coach
     }
   }
 
+  // 3. Honest deterministic offline local coach
   const cleaned = draft
     .trim()
     .replace(/\s+/g, ' ')

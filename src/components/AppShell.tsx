@@ -55,7 +55,7 @@ export const AppShell: React.FC<AppShellProps> = ({
               }`}
             />
             <span className="whitespace-nowrap">
-              {aiConnected ? 'Gemini' : 'Local'}
+              {aiConnected ? 'Server AI' : 'Local'}
             </span>
           </button>
 
