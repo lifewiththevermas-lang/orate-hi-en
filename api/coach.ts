@@ -51,10 +51,10 @@ export default async function handler(
   }
 
   if (!apiKey) {
-    res.status(401).json({
+    res.status(503).json({
       ok: false,
       code: 'AI_NOT_CONFIGURED',
-      error: 'Server GEMINI_API_KEY is not configured.',
+      error: 'Server GEMINI_API_KEY is not configured; using Local Coach.',
     });
     return;
   }

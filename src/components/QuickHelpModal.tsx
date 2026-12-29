@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Check, Copy, Sparkles, X } from 'lucide-react';
+import { Check, Copy, Smartphone, Sparkles, X } from 'lucide-react';
 import type { OrateState, QuickPolishResult } from '../types';
 import { PRINCIPLE_CARDS } from '../data/principles';
 import { polishDraftHindiToEnglish } from '../services/coachService';
@@ -17,7 +17,7 @@ export const QuickHelpModal: React.FC<QuickHelpModalProps> = ({
   serverAiConfigured = false,
   onClose,
 }) => {
-  const [tab, setTab] = useState<'draft' | 'phrases'>('draft');
+  const [tab, setTab] = useState<'draft' | 'phrases' | 'install'>('draft');
   const [draft, setDraft] = useState(
     'Hey just wanted to check in again, sorry to bother you, we need the report asap.'
   );
@@ -71,22 +71,22 @@ export const QuickHelpModal: React.FC<QuickHelpModalProps> = ({
           </button>
         </div>
 
-        <div className="grid grid-cols-2 gap-1.5 px-4 pt-3">
+        <div className="grid grid-cols-3 gap-1.5 px-4 pt-3">
           <button
             type="button"
             onClick={() => setTab('draft')}
-            className={`min-h-[40px] rounded-xl text-xs font-bold ${
+            className={`min-h-[40px] rounded-xl px-1.5 text-xs font-bold ${
               tab === 'draft'
                 ? 'bg-teal-500 text-slate-950'
                 : 'border border-white/10 bg-[#111827] text-slate-300'
             }`}
           >
-            Polish My Draft
+            Polish Draft
           </button>
           <button
             type="button"
             onClick={() => setTab('phrases')}
-            className={`min-h-[40px] rounded-xl text-xs font-bold ${
+            className={`min-h-[40px] rounded-xl px-1.5 text-xs font-bold ${
               tab === 'phrases'
                 ? 'bg-teal-500 text-slate-950'
                 : 'border border-white/10 bg-[#111827] text-slate-300'
@@ -94,9 +94,20 @@ export const QuickHelpModal: React.FC<QuickHelpModalProps> = ({
           >
             Ready Phrases
           </button>
+          <button
+            type="button"
+            onClick={() => setTab('install')}
+            className={`min-h-[40px] rounded-xl px-1.5 text-xs font-bold ${
+              tab === 'install'
+                ? 'bg-teal-500 text-slate-950'
+                : 'border border-white/10 bg-[#111827] text-slate-300'
+            }`}
+          >
+            Save as App
+          </button>
         </div>
 
-        <div className="stage-scroll flex-1 space-y-3 overflow-y-auto p-4">
+        <div className="stage-scroll min-h-0 flex-1 space-y-3 overflow-y-auto p-4">
           {tab === 'draft' ? (
             <>
               <textarea
@@ -162,7 +173,7 @@ export const QuickHelpModal: React.FC<QuickHelpModalProps> = ({
                 </div>
               )}
             </>
-          ) : (
+          ) : tab === 'phrases' ? (
             <div className="space-y-2.5">
               {PRINCIPLE_CARDS.map((card) => (
                 <article
@@ -190,6 +201,45 @@ export const QuickHelpModal: React.FC<QuickHelpModalProps> = ({
                   )}
                 </article>
               ))}
+            </div>
+          ) : (
+            <div className="space-y-2.5 text-xs">
+              <div className="flex items-center gap-2 rounded-xl border border-teal-500/30 bg-teal-500/10 p-3 text-teal-100">
+                <Smartphone className="h-4 w-4 shrink-0 text-teal-400" />
+                <span className="leading-relaxed">
+                  Save Orate to your phone Home Screen — opens full-screen &amp; works offline with zero login.
+                </span>
+              </div>
+              <div className="space-y-1.5 rounded-xl border border-white/10 bg-[#111827] p-3">
+                <strong className="block text-teal-300">
+                  Android (Google Chrome)
+                </strong>
+                <p className="leading-relaxed text-slate-200">
+                  1. Open link in Chrome → tap <strong>⋮</strong> (top right).
+                  <br />
+                  2. Tap <strong>Install app</strong> or <strong>Add to Home screen</strong>.
+                </p>
+                {state.showHindiBridge && (
+                  <p className="leading-relaxed text-amber-200/90">
+                    Chrome में ऊपर ⋮ दबाएँ → Install app / Add to Home screen चुनें।
+                  </p>
+                )}
+              </div>
+              <div className="space-y-1.5 rounded-xl border border-white/10 bg-[#111827] p-3">
+                <strong className="block text-indigo-300">
+                  iPhone / iPad (Safari)
+                </strong>
+                <p className="leading-relaxed text-slate-200">
+                  1. Open link in Safari → tap <strong>Share ↑</strong> (bottom bar).
+                  <br />
+                  2. Tap <strong>Add to Home Screen</strong> → <strong>Add</strong>.
+                </p>
+                {state.showHindiBridge && (
+                  <p className="leading-relaxed text-amber-200/90">
+                    Safari में नीचे Share ↑ दबाएँ → Add to Home Screen चुनें।
+                  </p>
+                )}
+              </div>
             </div>
           )}
         </div>

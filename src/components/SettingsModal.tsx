@@ -4,6 +4,7 @@ import {
   Download,
   GraduationCap,
   RotateCcw,
+  Smartphone,
   Upload,
   X,
 } from 'lucide-react';
@@ -279,6 +280,28 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   </button>
                 </div>
               </div>
+            )}
+          </section>
+
+          <section className="space-y-2 rounded-xl border border-white/10 bg-[#111827] p-3.5 text-xs">
+            <div className="flex items-center gap-2">
+              <Smartphone className="h-4 w-4 shrink-0 text-teal-400" />
+              <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-300">
+                Save as App on Phone
+              </h3>
+            </div>
+            <p className="leading-relaxed text-slate-300">
+              <strong className="text-teal-300">Android Chrome:</strong> Tap{' '}
+              <strong>⋮ → Install app / Add to Home screen</strong>.
+            </p>
+            <p className="leading-relaxed text-slate-300">
+              <strong className="text-indigo-300">iPhone Safari:</strong> Tap{' '}
+              <strong>Share ↑ → Add to Home Screen</strong>.
+            </p>
+            {state.showHindiBridge && (
+              <p className="leading-relaxed text-amber-200/90">
+                फ़ोन की होम स्क्रीन पर सेव करने के बाद Orate बिना इंटरनेट भी खुलता है।
+              </p>
             )}
           </section>
 
