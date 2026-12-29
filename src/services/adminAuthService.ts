@@ -376,6 +376,20 @@ export function removeSubAdminRecord(store: AdminStore, id: string): AdminStore 
   return next;
 }
 
+export function recordNonPiiPilotNote(code: string, summary: string): void {
+  const store = loadAdminStore();
+  const entry: AdminIssueEntry = {
+    id: `iss-${Date.now()}`,
+    code,
+    summary: summary.slice(0, 180),
+    createdAt: new Date().toISOString(),
+  };
+  saveAdminStore({
+    ...store,
+    localIssues: [entry, ...store.localIssues].slice(0, 50),
+  });
+}
+
 export function isAdminPortalUrl(): boolean {
   if (typeof window === 'undefined') return false;
   const hash = window.location.hash.toLowerCase();

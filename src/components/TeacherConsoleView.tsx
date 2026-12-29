@@ -6,6 +6,7 @@ import {
   Download,
   GraduationCap,
   HelpCircle,
+  MessageSquarePlus,
   Pause,
   Play,
   Plus,
@@ -29,6 +30,7 @@ import {
   exportHomePackJson,
   importStudentProgressIntoTeacher,
 } from '../services/storageService';
+import { recordNonPiiPilotNote } from '../services/adminAuthService';
 import { CustomDropdown } from './CustomDropdown';
 
 interface TeacherConsoleViewProps {
@@ -271,6 +273,57 @@ export const TeacherConsoleView: React.FC<TeacherConsoleViewProps> = ({
   );
   const [packMessage, setPackMessage] = useState<string | null>(null);
   const progressInputRef = useRef<HTMLInputElement>(null);
+
+  // === 5. 1-TAP TEACHER FEEDBACK / BUG NOTE (NON-DESTRUCTIVE, NON-PII) ===
+  const [pilotNote, setPilotNote] = useState('');
+  const [feedbackStatus, setFeedbackStatus] = useState<string | null>(null);
+
+  const buildPilotSummaryText = () => {
+    const totalStudents = classes.reduce((sum, c) => sum + c.students.length, 0);
+    const vp =
+      typeof window !== 'undefined'
+        ? `${window.innerWidth}x${window.innerHeight}`
+        : 'unknown';
+    const noteLine = pilotNote.trim() || 'Quick pilot status check (no bug text entered).';
+    return [
+      '*Orate HI->EN Teacher Pilot Note*',
+      `Date: ${new Date().toISOString().slice(0, 10)}`,
+      `Classes: ${classes.length} | Roster Count (Non-PII): ${totalStudents}`,
+      `Active Join Code: ${activeClass?.joinCode ?? 'None'}`,
+      `Viewport: ${vp} | Schema: v${state.schemaVersion}`,
+      `Note: ${noteLine}`,
+    ].join('\n');
+  };
+
+  const handleCopyWhatsAppFeedback = async () => {
+    const summary = buildPilotSummaryText();
+    recordNonPiiPilotNote(
+      'TEACHER_FEEDBACK_COPY',
+      pilotNote.trim() || `Pilot summary copied (${classes.length} classes)`
+    );
+    try {
+      await navigator.clipboard.writeText(summary);
+      setFeedbackStatus('Copied WhatsApp-ready summary (zero student PII).');
+    } catch {
+      setFeedbackStatus('Summary logged locally (clipboard unavailable in this context).');
+    }
+  };
+
+  const handleExportFeedbackTxt = () => {
+    const summary = buildPilotSummaryText();
+    recordNonPiiPilotNote(
+      'TEACHER_FEEDBACK_TXT',
+      pilotNote.trim() || `Pilot summary exported (${classes.length} classes)`
+    );
+    const blob = new Blob([summary], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `orate-teacher-feedback-${new Date().toISOString().slice(0, 10)}.txt`;
+    a.click();
+    URL.revokeObjectURL(url);
+    setFeedbackStatus('Downloaded teacher feedback .TXT (non-destructive).');
+  };
 
   const handleAddPackWord = () => {
     if (!customWord.trim()) return;
@@ -942,6 +995,49 @@ export const TeacherConsoleView: React.FC<TeacherConsoleViewProps> = ({
           </section>
         </div>
       )}
+
+      {/* NON-DESTRUCTIVE 1-TAP TEACHER PILOT FEEDBACK / BUG NOTE */}
+      <section className="space-y-2.5 rounded-2xl border border-white/10 bg-[#111827] p-3.5">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5">
+            <MessageSquarePlus className="h-4 w-4 text-teal-400" />
+            <h3 className="text-xs font-bold uppercase tracking-wider text-slate-200">
+              1-Tap Teacher Feedback / Bug Note
+            </h3>
+          </div>
+          <span className="text-[10px] font-semibold text-slate-400">
+            Zero Student PII
+          </span>
+        </div>
+        <input
+          type="text"
+          value={pilotNote}
+          onChange={(e) => setPilotNote(e.target.value)}
+          placeholder="Optional note or bug observation (शिक्षक टिप्पणी)…"
+          className="min-h-[46px] w-full rounded-xl border border-white/10 bg-slate-950/70 px-3 text-base text-slate-100 focus:border-teal-400 focus:outline-none"
+        />
+        <div className="grid grid-cols-2 gap-2">
+          <button
+            type="button"
+            onClick={handleCopyWhatsAppFeedback}
+            className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-teal-500 px-2.5 text-xs font-bold text-slate-950 active:scale-[0.98]"
+          >
+            <Copy className="h-3.5 w-3.5 shrink-0" />
+            Copy WhatsApp Note
+          </button>
+          <button
+            type="button"
+            onClick={handleExportFeedbackTxt}
+            className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-white/10 bg-slate-950/70 px-2.5 text-xs font-semibold text-slate-200 active:scale-[0.98]"
+          >
+            <Download className="h-3.5 w-3.5 shrink-0 text-teal-400" />
+            Export Note (.TXT)
+          </button>
+        </div>
+        {feedbackStatus && (
+          <p className="text-xs text-teal-300">{feedbackStatus}</p>
+        )}
+      </section>
     </div>
   );
 };
